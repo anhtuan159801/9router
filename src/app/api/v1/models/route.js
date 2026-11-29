@@ -703,13 +703,19 @@ export async function buildModelsList(kindFilter, options = {}) {
 /**
  * Handle CORS preflight
  */
-export async function OPTIONS() {
+export async function OPTIONS(request) {
+  const requestedHeaders = request.headers.get("access-control-request-headers");
+  const headers = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, OPTIONS",
+    "Vary": "Access-Control-Request-Headers",
+  };
+  if (requestedHeaders) {
+    headers["Access-Control-Allow-Headers"] = requestedHeaders;
+  }
+
   return new Response(null, {
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, OPTIONS",
-      "Access-Control-Allow-Headers": "*",
-    },
+    headers,
   });
 }
 

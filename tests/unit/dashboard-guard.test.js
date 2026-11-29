@@ -37,11 +37,12 @@ const { proxy, __test__ } = await import("../../src/dashboardGuard.js");
 
 const PEER_TOKEN = "peer-token-fixture";
 
-function request(pathname, headers = {}) {
+function request(pathname, headers = {}, method = "GET") {
   const normalizedHeaders = new Headers(headers);
   return {
     nextUrl: { pathname, searchParams: new URL(`http://localhost${pathname}`).searchParams },
     headers: normalizedHeaders,
+    method,
     cookies: { get: vi.fn(() => undefined) },
     url: `http://localhost${pathname}`,
   };
@@ -75,6 +76,28 @@ describe("dashboard guard public LLM API access", () => {
       host: "localhost",
       "x-9r-real-ip": "10.204.111.34",
     }));
+
+    expect(response.status).toBe(401);
+    expect(response.body.error).toBe("API key required for remote API access");
+  });
+
+  it("allows remote LLM API preflight without an API key", async () => {
+    const response = await proxy(request("/v1/models", {
+      host: "router.example.com",
+      origin: "https://pivot.claude.ai",
+      "access-control-request-method": "GET",
+      "access-control-request-headers": "anthropic-version,x-api-key",
+    }, "OPTIONS"));
+
+    expect(response).toBe(mocks.nextResponse);
+    expect(mocks.validateApiKey).not.toHaveBeenCalled();
+  });
+
+  it("still requires an API key for remote LLM API requests", async () => {
+    const response = await proxy(request("/v1/messages", {
+      host: "router.example.com",
+      origin: "https://pivot.claude.ai",
+    }, "POST"));
 
     expect(response.status).toBe(401);
     expect(response.body.error).toBe("API key required for remote API access");
