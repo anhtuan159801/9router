@@ -1,0 +1,50 @@
+name: Koyeb auto-heal
+
+# Tự kiểm tra service Koyeb định kỳ; nếu UNHEALTHY / deployment ERROR
+# (crash loop do hypervisor không khởi động được instance sau khi wake up)
+# thì tự redeploy — không cần can thiệp tay.
+on:
+  schedule:
+    - cron: "9,24,39,54 * * * *" # mỗi 15 phút (offset tránh giờ chẵn bị GitHub delay)
+  workflow_dispatch: # cho phép chạy tay từ tab Actions
+
+jobs:
+  heal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Install Koyeb CLI
+        run: |
+          curl -sSL https://raw.githubusercontent.com/koyeb/koyeb-cli/master/install.sh | sh
+          echo "$HOME/.koyeb/bin" >> "$GITHUB_PATH"
+
+      - name: Check health and redeploy if unhealthy
+        env:
+          KOYEB_TOKEN: ${{ secrets.KOYEB_API_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          svc_json=$(koyeb --token "$KOYEB_TOKEN" service get 9router/3cb3a97c -o json)
+          status=$(jq -r '.status' <<<"$svc_json")
+          latest=$(jq -r '.latest_deployment_id' <<<"$svc_json")
+          dep_json=$(koyeb --token "$KOYEB_TOKEN" deployment get "$latest" -o json)
+          dep_status=$(jq -r '.status' <<<"$dep_json")
+          dep_msg=$(jq -r '.messages | join(" | ")' <<<"$dep_json")
+
+          echo "service=$status deployment=${latest:0:8}/$dep_status"
+          echo "messages=$dep_msg"
+
+          # Đang build / khởi động bình thường → chưa cần làm gì
+          if [ "$dep_status" = "PROVISIONING" ] || [ "$dep_status" = "STARTING" ]; then
+            echo "Deployment still in progress — skipping."
+            exit 0
+          fi
+
+          # Lỗi cần can thiệp: deployment ERROR (crash loop) hoặc service UNHEALTHY
+          if [ "$dep_status" = "ERROR" ] || [ "$status" = "UNHEALTHY" ]; then
+            echo "Service is $status (deployment $dep_status) → redeploying..."
+            koyeb --token "$KOYEB_TOKEN" service redeploy 9router/3cb3a97c
+            echo "Redeploy triggered."
+          else
+            echo "Service healthy — no action needed."
+          fi
